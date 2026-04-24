@@ -1,0 +1,146 @@
+services:
+
+  # ── MongoDB Replica Set ──────────────────────────────────────────────────────
+  mongo1:
+    image: mongo:7
+    command: mongod --replSet rs0 --bind_ip_all
+    ports: ["27017:27017"]
+    networks: [hsms]
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mongo2:
+    image: mongo:7
+    command: mongod --replSet rs0 --bind_ip_all
+    ports: ["27018:27017"]
+    networks: [hsms]
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mongo3:
+    image: mongo:7
+    command: mongod --replSet rs0 --bind_ip_all
+    ports: ["27019:27017"]
+    networks: [hsms]
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mongo-init:
+    image: mongo:7
+    depends_on:
+      mongo1: {condition: service_healthy}
+      mongo2: {condition: service_healthy}
+      mongo3: {condition: service_healthy}
+    # Must not use replicaSet= in the URI before rs.initiate() runs (mongosh would hang on server selection).
+    entrypoint: ["sh", "-c", "sleep 8 && mongosh 'mongodb://mongo1:27017/?directConnection=true' /init/mongo-init.js"]
+    volumes: ["./scripts:/init"]
+    networks: [hsms]
+
+  # ── Monitoring Nodes ─────────────────────────────────────────────────────────
+  monitoring-1:
+    build: .
+    depends_on:
+      mongo-init: {condition: service_completed_successfully}
+    environment:
+      NODE_ID: monitoring-1
+      NODE_URL: http://monitoring-1:8080
+      HTTP_PORT: 8080
+      HUB_TCP_PORT: 9080
+      UDP_PORT: 8280
+      CLUSTER_PEERS: "monitoring-1:8280,monitoring-2:8281,monitoring-3:8282,monitoring-4:8283,monitoring-5:8284"
+      MONGO_URI: "mongodb://mongo1:27017,mongo2:27017,mongo3:27017/hsms?replicaSet=rs0&w=majority&journal=true"
+    ports:
+      - "8080:8080"
+      - "9080:9080"
+    networks: [hsms]
+
+  monitoring-2:
+    build: .
+    depends_on:
+      mongo-init: {condition: service_completed_successfully}
+    environment:
+      NODE_ID: monitoring-2
+      NODE_URL: http://monitoring-2:8081
+      HTTP_PORT: 8081
+      HUB_TCP_PORT: 9081
+      UDP_PORT: 8281
+      CLUSTER_PEERS: "monitoring-1:8280,monitoring-2:8281,monitoring-3:8282,monitoring-4:8283,monitoring-5:8284"
+      MONGO_URI: "mongodb://mongo1:27017,mongo2:27017,mongo3:27017/hsms?replicaSet=rs0&w=majority&journal=true"
+    ports:
+      - "8081:8081"
+      - "9081:9081"
+    networks: [hsms]
+
+  monitoring-3:
+    build: .
+    depends_on:
+      mongo-init: {condition: service_completed_successfully}
+    environment:
+      NODE_ID: monitoring-3
+      NODE_URL: http://monitoring-3:8082
+      HTTP_PORT: 8082
+      HUB_TCP_PORT: 9082
+      UDP_PORT: 8282
+      CLUSTER_PEERS: "monitoring-1:8280,monitoring-2:8281,monitoring-3:8282,monitoring-4:8283,monitoring-5:8284"
+      MONGO_URI: "mongodb://mongo1:27017,mongo2:27017,mongo3:27017/hsms?replicaSet=rs0&w=majority&journal=true"
+    ports:
+      - "8082:8082"
+      - "9082:9082"
+    networks: [hsms]
+
+  monitoring-4:
+    build: .
+    depends_on:
+      mongo-init: {condition: service_completed_successfully}
+    environment:
+      NODE_ID: monitoring-4
+      NODE_URL: http://monitoring-4:8083
+      HTTP_PORT: 8083
+      HUB_TCP_PORT: 9083
+      UDP_PORT: 8283
+      CLUSTER_PEERS: "monitoring-1:8280,monitoring-2:8281,monitoring-3:8282,monitoring-4:8283,monitoring-5:8284"
+      MONGO_URI: "mongodb://mongo1:27017,mongo2:27017,mongo3:27017/hsms?replicaSet=rs0&w=majority&journal=true"
+    ports:
+      - "8083:8083"
+      - "9083:9083"
+    networks: [hsms]
+
+  monitoring-5:
+    build: .
+    depends_on:
+      mongo-init: {condition: service_completed_successfully}
+    environment:
+      NODE_ID: monitoring-5
+      NODE_URL: http://monitoring-5:8084
+      HTTP_PORT: 8084
+      HUB_TCP_PORT: 9084
+      UDP_PORT: 8284
+      CLUSTER_PEERS: "monitoring-1:8280,monitoring-2:8281,monitoring-3:8282,monitoring-4:8283,monitoring-5:8284"
+      MONGO_URI: "mongodb://mongo1:27017,mongo2:27017,mongo3:27017/hsms?replicaSet=rs0&w=majority&journal=true"
+    ports:
+      - "8084:8084"
+      - "9084:9084"
+    networks: [hsms]
+
+  # ── Nginx Load Balancer ──────────────────────────────────────────────────────
+  nginx:
+    image: nginx:alpine
+    depends_on: [monitoring-1, monitoring-2, monitoring-3, monitoring-4, monitoring-5]
+    ports:
+      - "80:80"
+      - "9090:9090"
+    volumes: ["./nginx/nginx.conf:/etc/nginx/nginx.conf:ro"]
+    networks: [hsms]
+
+networks:
+  hsms:
+    driver: bridge

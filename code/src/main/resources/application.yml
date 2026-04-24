@@ -1,0 +1,53 @@
+server:
+  port: ${HTTP_PORT:8080}
+
+spring:
+  data:
+    mongodb:
+      uri: ${MONGO_URI:mongodb://localhost:27017/hsms?w=majority&journal=true}
+
+logging:
+  level:
+    code: INFO
+
+hsms:
+  # Node identity — NODE_ID must match the hostname used in CLUSTER_PEERS (e.g. "monitoring-1")
+  node-id: ${NODE_ID:monitoring-1}
+  node-url: ${NODE_URL:http://localhost:8080}
+  hub-tcp-port: ${HUB_TCP_PORT:9080}
+  udp-port: ${UDP_PORT:8280}
+  # Comma-separated "host:udpPort" pairs for ALL nodes including self.
+  # host must match NODE_ID of that node.  e.g. "monitoring-1:8280,monitoring-2:8281,monitoring-3:8282"
+  cluster-peers: ${CLUSTER_PEERS:monitoring-1:8280}
+
+  # Gossip / failure detection (mirrors com3800/stage5 defaults)
+  gossip-interval-ms: 3000
+  fail-interval-ms: 30000
+  cleanup-interval-ms: 60000
+
+  # Leader election
+  finalize-wait-ms: 3200
+
+  # Operator delivery
+  operator-ack-timeout-ms: 10000
+  operator-heartbeat-interval-s: 30
+  operator-missed-pings-threshold: 3
+
+  # Hub keepalive
+  hub-heartbeat-interval-s: 30
+  hub-missed-pings-threshold: 3
+
+  # Alert queue escalation
+  queue-timeout-minutes: 5
+
+  # Messaging system simulation
+  messaging:
+    simulate-down: false
+
+  # Built-in simulators (replace browser UI)
+  sim:
+    enabled: true
+    homeowner-armed-ms: 180000
+    homeowner-disarmed-ms: 60000
+    operator-poll-interval-ms: 5000
+    operator-ids: "operator-1,operator-2"

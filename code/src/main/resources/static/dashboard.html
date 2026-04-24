@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>HSMS Debug Dashboard</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: monospace; background: #0d1117; color: #c9d1d9; padding: 16px; }
+  h1 { font-size: 1.2rem; color: #58a6ff; margin-bottom: 4px; }
+  h2 { font-size: 0.82rem; color: #8b949e; text-transform: uppercase; letter-spacing: 1px;
+       margin-bottom: 8px; border-bottom: 1px solid #21262d; padding-bottom: 3px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .panel { background: #161b22; border: 1px solid #21262d; border-radius: 6px; padding: 12px; }
+  .panel.full { grid-column: 1 / -1; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.80rem; }
+  th { color: #8b949e; text-align: left; padding: 3px 6px; border-bottom: 1px solid #21262d; }
+  td { padding: 3px 6px; }
+  tr:hover td { background: #1c2128; }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 3px; font-size: 0.72rem; font-weight: bold; }
+  .tag.green  { background: #1a4731; color: #3fb950; }
+  .tag.red    { background: #3d1313; color: #f85149; }
+  .tag.blue   { background: #0c2d6b; color: #58a6ff; }
+  .tag.yellow { background: #3d2e00; color: #d29922; }
+  .tag.orange { background: #3d1f00; color: #f0883e; }
+  .tag.gray   { background: #21262d; color: #8b949e; }
+  .kv { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .kv-item { background: #21262d; border-radius: 4px; padding: 3px 7px; font-size: 0.78rem; }
+  .kv-item span { color: #8b949e; }
+  #log { font-size: 0.76rem; max-height: 160px; overflow-y: auto; }
+  #log div { padding: 2px 0; border-bottom: 1px solid #21262d; }
+  #ts { color: #8b949e; font-size: 0.74rem; margin-bottom: 10px; }
+  .count-row { display: flex; gap: 8px; margin-top: 6px; }
+  .count-box { flex: 1; text-align: center; padding: 8px 4px; border-radius: 4px; }
+  .count-box .num { font-size: 1.5rem; font-weight: bold; }
+  .count-box .lbl { font-size: 0.68rem; color: #8b949e; margin-top: 2px; }
+  .armed-badge { font-size: 1.1rem; font-weight: bold; padding: 6px 12px; border-radius: 4px; display: inline-block; margin-top: 4px; }
+  .armed-badge.armed   { background: #1a4731; color: #3fb950; }
+  .armed-badge.disarmed { background: #3d1313; color: #f85149; }
+  #alert-history { font-size: 0.78rem; max-height: 160px; overflow-y: auto; margin-top: 8px; }
+  .alert-row { display: flex; gap: 6px; align-items: center; padding: 3px 0;
+               border-bottom: 1px solid #21262d; }
+  .alert-row:last-child { border-bottom: none; }
+  .alert-id { color: #8b949e; flex-shrink: 0; }
+  .section-gap { margin-top: 10px; }
+</style>
+</head>
+<body>
+<h1>&#x1f6e1; HSMS Debug Dashboard</h1>
+<div id="ts">Loading…</div>
+
+<div class="grid">
+
+  <!-- Cluster nodes -->
+  <div class="panel">
+    <h2>Cluster Nodes (5-node)</h2>
+    <table>
+      <thead><tr><th>Node</th><th>Status</th><th>Role</th><th>Epoch</th></tr></thead>
+      <tbody id="nodes-body"></tbody>
+    </table>
+    <div class="kv" id="election-kv"></div>
+  </div>
+
+  <!-- Alert counts + Operators -->
+  <div class="panel">
+    <h2>Alert Queue</h2>
+    <div class="count-row" id="alert-counts"></div>
+    <div style="font-size:0.68rem;color:#484f58;margin-top:5px">
+      IN REVIEW may briefly spike — auto-resolves within ~15s.
+    </div>
+
+    <h2 class="section-gap">Operators</h2>
+    <table>
+      <thead><tr><th>Operator</th><th>Available</th><th>Current Alert</th></tr></thead>
+      <tbody id="op-body"></tbody>
+    </table>
+  </div>
+
+</div>
+
+<div class="grid section-gap">
+
+  <!-- Homeowner widgets side by side -->
+  <div class="panel">
+    <h2>Homeowners</h2>
+    <div id="hw-panels" style="display:flex;gap:12px;flex-wrap:wrap;"></div>
+  </div>
+
+  <!-- Notifications -->
+  <div class="panel">
+    <h2>Messaging Log</h2>
+    <div style="font-size:0.68rem;color:#484f58;margin-bottom:6px">
+      In-memory on the leader — resets on leader change. Alert history is persisted in MongoDB.
+    </div>
+    <div id="log"></div>
+  </div>
+
+</div>
+
+<div class="grid section-gap">
+
+  <!-- Gossip heartbeat -->
+  <div class="panel full">
+    <h2>Gossip Heartbeat Table</h2>
+    <table>
+      <thead><tr><th>Node</th><th>Counter</th><th>Last Seen</th></tr></thead>
+      <tbody id="gossip-body"></tbody>
+    </table>
+  </div>
+
+</div>
+
+<script>
+const DECISION_COLORS = {
+  REAL_THREAT: 'red', FALSE_ALARM: 'green', UNCLEAR: 'yellow',
+  QUEUED: 'yellow', IN_REVIEW: 'blue'
+};
+
+function tag(text, color) {
+  return `<span class="tag ${color || 'gray'}">${text}</span>`;
+}
+
+function relativeTime(iso) {
+  if (!iso) return '—';
+  const diff = Math.round((Date.now() - new Date(iso)) / 1000);
+  if (diff < 60) return diff + 's ago';
+  if (diff < 3600) return Math.round(diff / 60) + 'm ago';
+  return Math.round(diff / 3600) + 'h ago';
+}
+
+function render(data) {
+  document.getElementById('ts').textContent = 'Last updated: ' + new Date().toLocaleTimeString();
+
+  const cluster = data.cluster || {};
+
+  // ── Cluster nodes ──────────────────────────────────────────────────────────
+  const peers = cluster.peers || [];
+  const allNodes = [
+    { nodeId: cluster.nodeId, alive: true,
+      isLeader: cluster.isLeader, epoch: cluster.epoch, me: true }
+  ].concat(peers.map(p => ({
+    nodeId: p.nodeId, alive: p.alive,
+    isLeader: p.nodeId === cluster.leaderNodeId,
+    epoch: '', me: false
+  })));
+
+  document.getElementById('nodes-body').innerHTML = allNodes.map(n => `
+    <tr>
+      <td>${n.nodeId}</td>
+      <td>${n.alive ? tag('ALIVE','green') : tag('DEAD','red')}</td>
+      <td>${n.isLeader ? tag('LEADER','blue') : tag('follower','gray')}</td>
+      <td>${n.epoch !== '' && n.epoch !== undefined ? n.epoch : '—'}</td>
+    </tr>`).join('');
+
+  document.getElementById('election-kv').innerHTML = `
+    <div class="kv-item"><span>Leader:</span> ${cluster.leaderNodeId || '?'}</div>
+    <div class="kv-item"><span>Epoch:</span> ${cluster.epoch ?? '?'}</div>
+    <div class="kv-item"><span>State:</span> ${cluster.electionState || '?'}</div>`;
+
+  // ── Alert counts ────────────────────────────────────────────────────────────
+  const counts = data.alertCounts || {};
+  document.getElementById('alert-counts').innerHTML = [
+    { key: 'QUEUED',    color: '#d29922', bg: '#3d2e00' },
+    { key: 'IN_REVIEW', color: '#58a6ff', bg: '#0c2d6b' },
+  ].map(d => `
+    <div class="count-box" style="background:${d.bg}">
+      <div class="num" style="color:${d.color}">${counts[d.key] ?? 0}</div>
+      <div class="lbl">${d.key.replace('_',' ')}</div>
+    </div>`).join('');
+
+  // ── Operators ───────────────────────────────────────────────────────────────
+  const operators = data.operatorStates || [];
+  document.getElementById('op-body').innerHTML = operators.map(op => {
+    const alertId = op.currentReviewAlertId;
+    return `<tr>
+      <td>${op.operatorId}</td>
+      <td>${op.optedInToQueue ? tag('YES','green') : tag('NO','red')}</td>
+      <td>${alertId ? tag(alertId.slice(-8),'blue') : tag('—','gray')}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="3" style="color:#8b949e">No operator data</td></tr>';
+
+  // ── Homeowner widgets ───────────────────────────────────────────────────────
+  const homeowners = data.homeowners || [];
+  const HW_NAMES = { 'homeowner-1': 'Alice Smith', 'homeowner-2': 'Bob Jones' };
+  document.getElementById('hw-panels').innerHTML = homeowners.map(hw => {
+    const hwId    = hw.homeownerId || '?';
+    const sys     = hw.systemStatus || {};
+    const armState = sys.armState || '?';
+    const isArmed  = armState === 'ARMED';
+    const alerts   = hw.recentAlerts || [];
+
+    const historyHtml = alerts.length === 0
+      ? '<div style="color:#8b949e;font-size:0.76rem;margin-top:6px">No alerts yet</div>'
+      : alerts.map(a => {
+          const color = DECISION_COLORS[a.status] || 'gray';
+          return `<div class="alert-row">
+            ${tag(a.status, color)}
+            <span class="alert-id">${(a.alertId || '').slice(-10)}</span>
+            <span style="color:#8b949e">${a.eventType || ''}</span>
+            <span style="color:#8b949e;margin-left:auto">${relativeTime(a.timestamp)}</span>
+          </div>`;
+        }).join('');
+
+    return `<div style="flex:1;min-width:220px;border:1px solid #21262d;border-radius:4px;padding:8px;">
+      <div style="font-size:0.78rem;color:#8b949e;margin-bottom:4px">
+        <strong style="color:#c9d1d9">${HW_NAMES[hwId] || hwId}</strong>
+        &nbsp;<span style="color:#484f58">${hwId}</span>
+      </div>
+      <div class="armed-badge ${isArmed ? 'armed' : 'disarmed'}" style="font-size:0.9rem;padding:3px 10px">${armState}</div>
+      <div style="font-size:0.72rem;color:#8b949e;margin-top:3px">last changed ${relativeTime(sys.lastChanged)}</div>
+      <div style="max-height:140px;overflow-y:auto;margin-top:6px">${historyHtml}</div>
+    </div>`;
+  }).join('');
+
+  // ── Gossip ──────────────────────────────────────────────────────────────────
+  const hb = cluster.heartbeatTable || {};
+  document.getElementById('gossip-body').innerHTML =
+    Object.entries(hb).map(([nodeId, entry]) => `
+      <tr>
+        <td>${nodeId}</td>
+        <td>${entry.counter ?? '?'}</td>
+        <td>${entry.lastUpdated ? new Date(entry.lastUpdated).toLocaleTimeString() : '—'}</td>
+      </tr>`).join('')
+    || '<tr><td colspan="3" style="color:#8b949e">No data yet</td></tr>';
+
+  // ── Notifications ────────────────────────────────────────────────────────────
+  const notes = data.recentNotifications || [];
+  const logEl = document.getElementById('log');
+  logEl.innerHTML = notes.length
+    ? [...notes].reverse().map(n => `<div>${n}</div>`).join('')
+    : '<div style="color:#8b949e">No notifications yet</div>';
+}
+
+async function poll() {
+  try {
+    const res = await fetch('/internal/dashboard-state');
+    if (res.ok) render(await res.json());
+    else document.getElementById('ts').textContent = 'Error ' + res.status;
+  } catch {
+    document.getElementById('ts').textContent = 'Connection error — retrying…';
+  }
+}
+
+poll();
+setInterval(poll, 2000);
+</script>
+</body>
+</html>
