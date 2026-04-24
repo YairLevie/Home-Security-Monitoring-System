@@ -19,6 +19,25 @@
 
 set -euo pipefail
 
+# Check local dependencies needed to run HubSimulator
+if ! command -v java &>/dev/null; then
+    echo "ERROR: java not found. Java 21 must be installed locally (not just in Docker)."
+    echo "  Ubuntu/WSL: sudo apt install openjdk-21-jdk"
+    echo "  Mac:        brew install openjdk@21"
+    exit 1
+fi
+if ! command -v mvn &>/dev/null; then
+    echo "ERROR: mvn not found. Maven must be installed locally to build the JAR."
+    echo "  Ubuntu/WSL: sudo apt install maven"
+    echo "  Mac:        brew install maven"
+    exit 1
+fi
+if ! command -v python3 &>/dev/null; then
+    echo "ERROR: python3 not found. Python 3 is required for JSON parsing in this script."
+    echo "  Ubuntu/WSL: sudo apt install python3"
+    exit 1
+fi
+
 BASE="http://localhost"
 NODES=("8080" "8081" "8082" "8083" "8084")  # monitoring-1 through monitoring-5
 MONGO_URI="mongodb://mongo1:27017,mongo2:27017,mongo3:27017/hsms?replicaSet=rs0"
@@ -129,7 +148,7 @@ inject_alerts() {
 
 clear_state() {
     info "Clearing alerts, operator states, and messaging log..."
-    docker exec com3810-mongo1-1 mongosh "$MONGO_URI" --quiet --eval \
+    docker compose exec -T mongo1 mongosh "$MONGO_URI" --quiet --eval \
         'db.alerts.deleteMany({});
          db.operator_states.updateMany({}, {$set:{available:false,currentAlertId:null}});
          db.system_statuses.updateMany({}, {$set:{armState:"ARMED",lastChanged:new Date()}});
@@ -281,9 +300,8 @@ for port in "${NODES[@]}"; do
 done
 [ -n "$FOLLOWER" ] || fail "Could not find a follower to kill"
 
-FOLLOWER_CONTAINER="com3810-${FOLLOWER}-1"
-info "Killing follower ${FOLLOWER} (${FOLLOWER_CONTAINER})..."
-docker kill "$FOLLOWER_CONTAINER" > /dev/null
+info "Killing follower ${FOLLOWER}..."
+docker compose kill "$FOLLOWER" > /dev/null
 KILLED_NODES+=("$FOLLOWER")
 pass "${FOLLOWER} killed — waiting up to 35s for gossip to declare it dead"
 
@@ -331,9 +349,8 @@ elapsed
 section "Phase 5 — Leader Failure & Re-election (Fast Leader Election)"
 
 OLD_LEADER=$(get_leader)
-OLD_LEADER_CONTAINER="com3810-${OLD_LEADER}-1"
-info "Killing leader ${OLD_LEADER} (${OLD_LEADER_CONTAINER})..."
-docker kill "$OLD_LEADER_CONTAINER" > /dev/null
+info "Killing leader ${OLD_LEADER}..."
+docker compose kill "$OLD_LEADER" > /dev/null
 KILLED_NODES+=("$OLD_LEADER")
 pass "${OLD_LEADER} killed — waiting up to 50s for re-election"
 
