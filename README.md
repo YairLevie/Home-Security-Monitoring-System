@@ -21,7 +21,7 @@ HSMS receives security alerts from Home Hubs (door sensors, cameras, etc.), rout
 ## Quick Start
 
 ```bash
-cd com3810
+cd Home-Security-Monitoring-Service
 docker compose up --build
 ```
 
